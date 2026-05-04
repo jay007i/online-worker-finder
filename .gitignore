@@ -1,0 +1,22 @@
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# backend
+backend/target/
+.mvn/
+mvnw
+mvnw.cmd
+backend/apache-maven-*
+backend/maven.zip
+
+# editor
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.env
