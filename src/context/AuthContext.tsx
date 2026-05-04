@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { User, Inquiry, Review } from '../types';
-import { workers as initialWorkers, initialInquiries, initialReviews } from '../data/mockData';
+import { User, Worker, Inquiry, Review } from '../types';
+import { workers as initialWorkers } from '../data/mockData';
+
+const API_BASE = 'http://localhost:8080/api';
 
 interface AuthContextType {
   user: User | null;
@@ -12,34 +14,67 @@ interface AuthContextType {
   updateInquiryStatus: (id: string, status: Inquiry['status']) => void;
   reviews: Review[];
   addReview: (review: Omit<Review, 'id'>) => void;
-  allWorkers: typeof initialWorkers;
+  allWorkers: Worker[];
+  backendOnline: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [inquiries, setInquiries] = useState<Inquiry[]>(initialInquiries);
-  const [reviews, setReviews] = useState<Review[]>(initialReviews);
+  const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [allWorkers, setAllWorkers] = useState<Worker[]>(initialWorkers);
+  const [backendOnline, setBackendOnline] = useState(false);
 
+  // Try to load data from backend, fall back to mockData/localStorage
   useEffect(() => {
     const savedUser = localStorage.getItem('owf_user');
     if (savedUser) setUser(JSON.parse(savedUser));
-    const savedInquiries = localStorage.getItem('owf_inquiries');
-    if (savedInquiries) setInquiries(JSON.parse(savedInquiries));
-    const savedReviews = localStorage.getItem('owf_reviews');
-    if (savedReviews) setReviews(JSON.parse(savedReviews));
+
+    // Try connecting to Java backend
+    fetch(`${API_BASE}/workers`)
+      .then(res => res.json())
+      .then((data: Worker[]) => {
+        if (data && data.length > 0) {
+          setAllWorkers(data);
+          setBackendOnline(true);
+          console.log('✅ Connected to Java backend!');
+        }
+      })
+      .catch(() => {
+        console.warn('⚠️ Java backend not reachable. Using local mock data.');
+        setAllWorkers(initialWorkers);
+      });
+
+    fetch(`${API_BASE}/inquiries`)
+      .then(res => res.json())
+      .then((data: Inquiry[]) => {
+        if (data && data.length >= 0) setInquiries(data);
+      })
+      .catch(() => {
+        const savedInquiries = localStorage.getItem('owf_inquiries');
+        if (savedInquiries) setInquiries(JSON.parse(savedInquiries));
+      });
+
+    fetch(`${API_BASE}/reviews`)
+      .then(res => res.json())
+      .then((data: Review[]) => {
+        if (data && data.length >= 0) setReviews(data);
+      })
+      .catch(() => {
+        const savedReviews = localStorage.getItem('owf_reviews');
+        if (savedReviews) setReviews(JSON.parse(savedReviews));
+      });
   }, []);
 
   const login = (email: string, password: string): boolean => {
-    // Check workers
-    const worker = initialWorkers.find(w => w.email === email && w.password === password);
+    const worker = allWorkers.find(w => w.email === email && w.password === password);
     if (worker) {
       setUser(worker);
       localStorage.setItem('owf_user', JSON.stringify(worker));
       return true;
     }
-    // Check registered customers
     const customers = JSON.parse(localStorage.getItem('owf_customers') || '[]');
     const customer = customers.find((c: User) => c.email === email && c.password === password);
     if (customer) {
@@ -51,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const register = (userData: Omit<User, 'id' | 'joinedDate' | 'avatar'>): boolean => {
-    const allUsers = [...initialWorkers, ...JSON.parse(localStorage.getItem('owf_customers') || '[]')];
+    const allUsers = [...allWorkers, ...JSON.parse(localStorage.getItem('owf_customers') || '[]')];
     if (allUsers.some(u => u.email === userData.email)) return false;
 
     const avatars = ['bg-blue-500', 'bg-green-500', 'bg-purple-500', 'bg-red-500', 'bg-yellow-500', 'bg-pink-500', 'bg-indigo-500', 'bg-teal-500'];
@@ -78,21 +113,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('owf_user');
   };
 
-  const addInquiry = (inquiry: Omit<Inquiry, 'id'>) => {
+  const addInquiry = async (inquiry: Omit<Inquiry, 'id'>) => {
     const newInquiry = { ...inquiry, id: `i${Date.now()}` };
+    if (backendOnline) {
+      try {
+        const res = await fetch(`${API_BASE}/inquiries`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newInquiry),
+        });
+        const saved = await res.json();
+        setInquiries(prev => [...prev, saved]);
+        return;
+      } catch { /* fallback */ }
+    }
     const updated = [...inquiries, newInquiry];
     setInquiries(updated);
     localStorage.setItem('owf_inquiries', JSON.stringify(updated));
   };
 
-  const updateInquiryStatus = (id: string, status: Inquiry['status']) => {
+  const updateInquiryStatus = async (id: string, status: Inquiry['status']) => {
+    if (backendOnline) {
+      try {
+        await fetch(`${API_BASE}/inquiries/${id}/status`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status }),
+        });
+      } catch { /* fallback */ }
+    }
     const updated = inquiries.map(i => i.id === id ? { ...i, status } : i);
     setInquiries(updated);
     localStorage.setItem('owf_inquiries', JSON.stringify(updated));
   };
 
-  const addReview = (review: Omit<Review, 'id'>) => {
+  const addReview = async (review: Omit<Review, 'id'>) => {
     const newReview = { ...review, id: `r${Date.now()}` };
+    if (backendOnline) {
+      try {
+        const res = await fetch(`${API_BASE}/reviews`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newReview),
+        });
+        const saved = await res.json();
+        setReviews(prev => [...prev, saved]);
+        return;
+      } catch { /* fallback */ }
+    }
     const updated = [...reviews, newReview];
     setReviews(updated);
     localStorage.setItem('owf_reviews', JSON.stringify(updated));
@@ -102,7 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={{
       user, login, register, logout,
       inquiries, addInquiry, updateInquiryStatus,
-      reviews, addReview, allWorkers: initialWorkers
+      reviews, addReview, allWorkers, backendOnline
     }}>
       {children}
     </AuthContext.Provider>
